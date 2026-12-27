@@ -2,6 +2,7 @@ import typer
 from rich.console import Console
 
 from analyzer import scan_repository
+from report import generate_report, generate_json_report
 
 app = typer.Typer()
 console = Console()
@@ -12,6 +13,12 @@ def review(path: str):
     console.print(f"[green]Scanning repository:[/green] {path}")
 
     result = scan_repository(path)
+    report = generate_report(result)
+    console.print(report)
+    json_report = generate_json_report(result)
+
+    with open("code_review_report.json", "w", encoding="utf-8") as file:
+        file.write(json_report)
 
     console.print()
 
