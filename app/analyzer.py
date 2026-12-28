@@ -1,5 +1,11 @@
+
 from pathlib import Path
 import ast
+
+try:
+    from .prompts import explain_issue
+except ImportError:
+    from prompts import explain_issue
 
 
 # --------------------------------
@@ -11,6 +17,8 @@ def parse_python_file(file_path):
         code = file.read()
 
     return ast.parse(code)
+
+
 # --------------------------------
 # Calculate code quality score
 # --------------------------------
@@ -25,6 +33,8 @@ def calculate_quality_score(analysis):
     score -= len(analysis["security_issues"]) * 10
 
     return max(score, 0)
+
+
 # --------------------------------
 # Detect duplicate functions
 # --------------------------------
@@ -35,7 +45,6 @@ def find_duplicate_functions(tree):
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef):
 
-            # Create a copy of the function
             function_copy = ast.FunctionDef(
                 name="function",
                 args=node.args,
@@ -44,7 +53,6 @@ def find_duplicate_functions(tree):
                 returns=node.returns,
             )
 
-            # Convert the function structure to text
             source = ast.dump(
                 function_copy,
                 annotate_fields=False,
@@ -71,9 +79,12 @@ def find_duplicate_functions(tree):
                 })
 
     return duplicates
+
+
 # --------------------------------
-# Analyze Python file
+# Calculate cyclomatic complexity
 # --------------------------------
+
 def calculate_complexity(function_node):
     complexity = 1
 
@@ -97,6 +108,12 @@ def calculate_complexity(function_node):
             complexity += len(node.values) - 1
 
     return complexity
+
+
+# --------------------------------
+# Analyze Python file
+# --------------------------------
+
 def analyze_python_file(file_path):
     tree = parse_python_file(file_path)
     duplicates = find_duplicate_functions(tree)
@@ -109,15 +126,19 @@ def analyze_python_file(file_path):
     missing_docstrings = []
     unused_imports = []
     security_issues = []
+    issues = []
+
     used_names = set()
 
     # Find functions, classes, imports, and security issues
+
     for node in ast.walk(tree):
 
         # Find functions
         if isinstance(node, ast.FunctionDef):
             functions.append(node.name)
-                        # Check cyclomatic complexity
+
+            # Check cyclomatic complexity
             complexity = calculate_complexity(node)
 
             if complexity > 10:
@@ -125,6 +146,15 @@ def analyze_python_file(file_path):
                     "name": node.name,
                     "complexity": complexity
                 })
+
+                issues.append(
+                    explain_issue(
+                        "high_complexity",
+                        node.name,
+                        {"complexity": complexity}
+                    )
+                )
+
             # Check function length
             if node.end_lineno is not None:
                 lines = node.end_lineno - node.lineno + 1
@@ -135,9 +165,24 @@ def analyze_python_file(file_path):
                         "lines": lines
                     })
 
+                    issues.append(
+                        explain_issue(
+                            "long_function",
+                            node.name,
+                            {"lines": lines}
+                        )
+                    )
+
             # Check missing docstring
             if ast.get_docstring(node) is None:
                 missing_docstrings.append(node.name)
+
+                issues.append(
+                    explain_issue(
+                        "missing_docstring",
+                        node.name
+                    )
+                )
 
         # Find classes
         elif isinstance(node, ast.ClassDef):
@@ -157,20 +202,33 @@ def analyze_python_file(file_path):
         elif isinstance(node, ast.Call):
             if isinstance(node.func, ast.Name):
                 if node.func.id in {"eval", "exec"}:
+
                     security_issues.append({
                         "name": node.func.id,
                         "line": node.lineno
                     })
 
+                    issues.append(
+                        explain_issue(
+                            "security_issue",
+                            node.func.id,
+                            {"line": node.lineno}
+                        )
+                    )
+
     # Find names actually used in code
+
     for node in ast.walk(tree):
         if isinstance(node, ast.Name):
             used_names.add(node.id)
 
     # Find unused imports
+
     for node in ast.walk(tree):
+
         if isinstance(node, ast.Import):
             for alias in node.names:
+
                 name = (
                     alias.asname
                     if alias.asname
@@ -179,6 +237,36 @@ def analyze_python_file(file_path):
 
                 if name not in used_names:
                     unused_imports.append(name)
+
+                    issues.append(
+                        explain_issue(
+                            "unused_import",
+                            name
+                        )
+                    )
+
+    # Generate explanations for duplicate functions
+
+    for duplicate in duplicates:
+
+        function_name = (
+            duplicate["function1"]
+            + " and "
+            + duplicate["function2"]
+        )
+
+        issues.append(
+            explain_issue(
+                "duplicate_function",
+                function_name,
+                {
+                    "line1": duplicate["line1"],
+                    "line2": duplicate["line2"]
+                }
+            )
+        )
+
+    # Return complete analysis
 
     return {
         "file": str(file_path),
@@ -191,6 +279,7 @@ def analyze_python_file(file_path):
         "unused_imports": unused_imports,
         "security_issues": security_issues,
         "duplicates": duplicates,
+        "issues": issues,
         "quality_score": calculate_quality_score({
             "long_functions": long_functions,
             "missing_docstrings": missing_docstrings,
@@ -199,6 +288,7 @@ def analyze_python_file(file_path):
             "security_issues": security_issues,
         }),
     }
+
 
 # --------------------------------
 # Get project name
@@ -263,6 +353,7 @@ def scan_repository(path: str):
     python_analysis = []
 
     for item in root.rglob("*"):
+
         if any(part in ignore for part in item.parts):
             continue
 
